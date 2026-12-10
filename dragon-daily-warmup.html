@@ -65,13 +65,14 @@ resetClock();
 const panel=document.querySelector('#panel');
 const steps=document.querySelector('#steps');
 const audioStatus=document.querySelector('#audioStatus');
-let soundContext, playback=0;
-const playing=new Set();
-const decoded=new Map();
+let playback=0;
+const player=new Audio();
+player.preload='auto';
 function stopAudio(){
  playback++;
- for(const source of playing)source.stop();
- playing.clear();
+ player.onended=null;
+ player.onerror=null;
+ player.pause();
 }
 function keys(line){
  if(!line[5])return [line[0]];
@@ -81,44 +82,23 @@ function keys(line){
  return ['h'+first,second===30?'half':'min'+second];
 }
 function ready(lines){return lines.flatMap(keys).every(key=>audioClips[key]);}
-async function clip(key){
- if(!decoded.has(key)){
-  const encoded=audioClips[key].split(',')[1];
-  const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
-  const pending=soundContext.decodeAudioData(bytes.buffer).catch(error=>{
-   decoded.delete(key);
-   throw error;
-  });
-  decoded.set(key,pending);
- }
- return decoded.get(key);
-}
-async function play(lines){
+
+function play(lines){
  stopAudio();
  const token=playback;
  if(!ready(lines))return;
  audioStatus.textContent='';
- try{
-  soundContext ||= new (window.AudioContext||window.webkitAudioContext)();
-  await soundContext.resume();
-  const buffers=await Promise.all(lines.map(line=>Promise.all(keys(line).map(clip))));
-  if(token!==playback)return;
-  let time=soundContext.currentTime+.035;
-  for(const sentence of buffers){
-   for(const buffer of sentence){
-    const source=soundContext.createBufferSource();
-    source.buffer=buffer;
-    source.connect(soundContext.destination);
-    source.onended=()=>{playing.delete(source);source.disconnect();};
-    source.start(time);
-    playing.add(source);
-    time+=buffer.duration;
-   }
-   time+=.22;
-  }
- }catch{
-  if(token===playback)audioStatus.textContent='Не удалось воспроизвести запись.';
+ const queue=lines.flatMap(keys);
+ let index=0;
+ function fail(){if(token===playback)audioStatus.textContent='Не удалось воспроизвести запись. Попробуйте нажать ещё раз.';}
+ function next(){
+  if(token!==playback||index>=queue.length)return;
+  player.src=audioClips[queue[index++]];
+  player.onended=next;
+  player.onerror=fail;
+  try{const p=player.play();if(p)p.catch(fail);}catch(e){fail();}
  }
+ next();
 }
 function node(tag,cls,content){
  const element=document.createElement(tag);
